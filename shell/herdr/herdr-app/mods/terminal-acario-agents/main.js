@@ -784,8 +784,39 @@ export default class Agents extends View {
     // A detached terminal whose claude has exited keeps its tab as a plain shell (label "ended").
     // Its last status stays on record, so hide it while it only says idle/done; a new claude
     // run in that shell shows up again as soon as it is working or blocked.
+    // It stays listed while claude is running in it again (a `claude --resume` typed into the
+    // shell): its pane is a claude program, whatever its status says.
     const ended = new Set(all.filter((t) => t.labels?.["acario.agent"] === "ended").map((t) => t.address));
-    const plain = agentsList.filter((a) => !taken.has(a.pane) && !detachedAt.has(a.address) && !(ended.has(a.address) && a.status !== "working" && a.status !== "blocked"));
+    const claudeNow = new Set(live.filter((p) => p.terminal && p.program?.key === "claude").map((p) => p.terminal));
+    const plain = agentsList.filter((a) => !taken.has(a.pane) && !detachedAt.has(a.address) && !(ended.has(a.address) && !claudeNow.has(a.address) && a.status !== "working" && a.status !== "blocked"));
+    // A claude started by hand (`claude`, `claude --resume ...`) reports no status until its first
+    // turn, so herdr does not list it yet. Its terminal is already recognised as claude, though:
+    // show it as idle until it reports. Terminals already matched to a session, adopted as a
+    // detached agent, or running the `claude agents` view are left out.
+    const listedPanes = new Set(agentsList.map((a) => a.pane));
+    const tabInfo = new Map(spaces().flatMap((sp) => sp.tabs.map((tb) => [tb.id, { sp, tb }])));
+    const manual = live
+      .filter((p) => p.terminal && p.program?.key === "claude" && !listedPanes.has(p.pane) && !taken.has(p.pane) && !detachedAt.has(p.terminal) && norm(p.title) !== "claude agents")
+      .map((p) => {
+        const at = tabInfo.get(p.tab);
+        return {
+          address: p.terminal,
+          pane: p.pane,
+          space: at?.sp.id ?? "",
+          space_name: at?.sp.name ?? "",
+          tab: p.tab,
+          tab_index: at?.tb.index ?? 0,
+          tab_name: at?.tb.name ?? "",
+          status: "idle",
+          app: "claude-code",
+          program: p.program,
+          title: p.title,
+          seq: 0,
+          pinned: false,
+          focused: Boolean(p.focused),
+        };
+      });
+    plain.push(...manual);
     let list = [...plain, ...detached, ...parents];
     if (sort.id !== "priority") {
       const order = spaces().map((s) => s.id);
@@ -899,7 +930,9 @@ export default class Agents extends View {
       // Under a space header the space goes without saying; an automatic tab number says nothing.
       // Without a space header above (priority, pinned) the row names its space.
       const full = byPriority || isPinned;
-      const name = a.group ? "claude agents" : full ? a.space_name || label(a) : more ?? (/^\d+$/.test(label(a)) ? a.program?.name || label(a) : label(a));
+      // In the "Agents" space the space name says nothing: lead with the agent's own title.
+      const inAgents = a.space_name === "Agents" && !a.group;
+      const name = a.group ? "claude agents" : inAgents ? (more ?? label(a)) : full ? a.space_name || label(a) : more ?? (/^\d+$/.test(label(a)) ? a.program?.name || label(a) : label(a));
       return h_flex()
         .id(`ag-${a.address}`)
         .px(8)
@@ -935,8 +968,8 @@ export default class Agents extends View {
               .child(div().min_w(0).truncate().text_color(idle ? t.muted : t.foreground).child(a.name))
               .when(Boolean(a.summary), el => el.child(div().min_w(0).truncate().text_size(11.5).text_color(t.dim).child(a.summary)))
           : h_flex().flex_1().min_w(0).gap(5).items_center()
-          .child(div().min_w(0).max_w(full && more ? 120 : 200).truncate().text_color(idle ? t.muted : t.foreground).child(name))
-          .when(full && Boolean(more), el => el.child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(`\u00b7 ${more}`))))
+          .child(div().min_w(0).max_w(full && more && !inAgents ? 120 : 200).truncate().text_color(idle ? t.muted : t.foreground).child(name))
+          .when(full && Boolean(more) && !inAgents, el => el.child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(`\u00b7 ${more}`))))
         // Where it runs, as a pill like the host pill's: green with a monitor for this
         // computer, blue with the machine's name for a remote one. White ink on both.
         .child(h_flex().flex_none().h(17).px(machine ? 6 : 5).rounded_full().items_center().justify_center().bg(machineColor(machine)).text_color("#ffffff")
