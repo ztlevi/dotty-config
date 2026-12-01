@@ -270,10 +270,11 @@ export default class Agents extends View {
     if (a.pane) return run("pane.focus", { pane: a.pane });
     const view = await this.findAgentsView(a.machine);
     if (view) return run("pane.focus", { pane: view.pane });
-    const space = spaces().find((s) => (s.machine ?? null) === a.machine);
+    // Sessions open in that machine's Agents space, made when there is none.
+    const space = spaces().find((s) => (s.machine ?? null) === a.machine && s.name === "Agents");
     const argv = ["claude", "attach", a.id];
     if (space) run("tab.new", { space: space.id, name: a.name, folder: a.cwd, argv });
-    else run("space.new", { name: a.name, folder: a.cwd, argv, machine: a.machine ?? "" });
+    else run("space.new", { name: "Agents", tab: a.name, folder: a.cwd, argv, machine: a.machine ?? "" });
   }
 
   // Go to the next/previous agent in the order the list shows, wrapping round.
@@ -493,8 +494,12 @@ export default class Agents extends View {
     let dirty = false;
     for (const a of list) {
       const s = a.status === "done" ? "idle" : a.status;
-      if (this.changed[a.address]?.s === s) continue;
-      this.changed[a.address] = { s, at: a.at ?? now };
+      const prev = this.changed[a.address];
+      if (prev?.s === s) continue;
+      // A change seen live is stamped now: the row's own `at` (a terminal's status_ms, a job's
+      // updatedAt) can still be the old one when this render runs. It is only trusted for the
+      // first sighting, to say how long an agent has been in the state it was found in.
+      this.changed[a.address] = { s, at: prev ? now : a.at ?? now };
       dirty = true;
     }
     if (!dirty) return;
@@ -634,9 +639,18 @@ export default class Agents extends View {
     // A session already open in a terminal is that terminal's row: the terminal
     // title is the session name. Match on machine + name.
     const shownBy = new Map(live.filter((p) => p.terminal && p.program?.key === "claude" && norm(p.title) !== "claude agents").map((p) => [`${machineOf(p.terminal)}|${norm(p.title)}`, p]));
+    // A terminal running `claude attach <id>` shows that session even before claude has set
+    // its title to the session's name (empty, or something else), so match on the id too.
+    const attachedTo = new Map();
+    for (const t of all) {
+      const argv = t.foreground?.argv ?? t.argv ?? [];
+      const at = argv.indexOf("attach");
+      const pane = at > 0 && /(^|\/)claude$/.test(argv[0] ?? "") && t.state === "live" ? live.find((p) => p.terminal === t.address) : null;
+      if (pane) attachedTo.set(`${machineOf(t.address)}|${argv[at + 1]}`, pane);
+    }
     const taken = new Set();
     const sessions = (this.sessions ?? []).map((j) => {
-      const p = shownBy.get(`${j.machine}|${norm(j.name)}`);
+      const p = attachedTo.get(`${j.machine}|${j.id}`) ?? shownBy.get(`${j.machine}|${norm(j.name)}`);
       if (p) taken.add(p.pane);
       return {
         session: true,

@@ -142,6 +142,7 @@ export default class TerminalsBar extends View {
       for (;;) {
         const cmd = await nextCommand();
         if (cmd === "copymode") this.copyMode();
+        else if (cmd === "nextspace" || cmd === "prevspace") this.stepSpace(cmd === "nextspace" ? 1 : -1);
       }
     });
     this.stretch = false; // the lens is mid-glide: a little longer, like a drop of liquid
@@ -152,6 +153,21 @@ export default class TerminalsBar extends View {
     this.btnW = 0;
     this.clockWFull = 0;
     this.clockWCompact = 0;
+  }
+
+  // cmd-shift-j / cmd-shift-k (keys.json: "terminal-acario-bar.nextspace" / ".prevspace"): the next
+  // or previous space, wrapping round, but never the Agents spaces (reach those from the Agents panel).
+  stepSpace(dir) {
+    const all = spaces();
+    const n = all.length;
+    if (!n) return;
+    const here = all.findIndex((s) => s.active);
+    const from = here < 0 ? (dir > 0 ? -1 : 0) : here;
+    for (let i = 1; i <= n; i++) {
+      const s = all[(((from + dir * i) % n) + n) % n];
+      if (s.name === "Agents" || s.active) continue;
+      return run("space.select", { id: s.id });
+    }
   }
 
   // "Copy mode": the focused terminal's text (screen + 5000 lines of history) in your editor.
