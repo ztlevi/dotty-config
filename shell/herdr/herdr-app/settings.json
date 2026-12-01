@@ -3,8 +3,8 @@
   "sounds": {
     "enabled": true
   },
-  "font": "UbuntuMono Nerd Font Mono",
-  "font_size": 14.0,
+  "font": "Maple Mono NF",
+  "font_size": 12.0,
   "font_ligatures": true,
   "terminal_line_height": 1.0,
   "terminal_cell_width": 1.0,

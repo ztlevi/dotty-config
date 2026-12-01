@@ -751,7 +751,7 @@ export default class Agents extends View {
     const agentsList = agents();
     const byAddress = new Map(agentsList.map((a) => [a.address, a]));
     const detached = all
-      .filter((t) => t.state === "live" && t.labels?.["acario.agent"])
+      .filter((t) => t.state === "live" && t.labels?.["acario.agent"] === "claude")
       .map((t) => {
         const machine = machineOf(t.address);
         const p = live.find((x) => x.terminal === t.address);
@@ -781,7 +781,11 @@ export default class Agents extends View {
       });
     const detachedAt = new Set(detached.map((d) => d.address));
     const virt = (a) => a.session || a.group || a.detached;
-    const plain = agentsList.filter((a) => !taken.has(a.pane) && !detachedAt.has(a.address));
+    // A detached terminal whose claude has exited keeps its tab as a plain shell (label "ended").
+    // Its last status stays on record, so hide it while it only says idle/done; a new claude
+    // run in that shell shows up again as soon as it is working or blocked.
+    const ended = new Set(all.filter((t) => t.labels?.["acario.agent"] === "ended").map((t) => t.address));
+    const plain = agentsList.filter((a) => !taken.has(a.pane) && !detachedAt.has(a.address) && !(ended.has(a.address) && a.status !== "working" && a.status !== "blocked"));
     let list = [...plain, ...detached, ...parents];
     if (sort.id !== "priority") {
       const order = spaces().map((s) => s.id);
