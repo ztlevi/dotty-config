@@ -26,6 +26,9 @@ function toggleSidebar() {
   run("layout.resize", { id: "sidebar", px: narrow() ? (shared("sidebar.width") ?? 268) : window()?.platform === "macos" ? 76 : 44 });
 }
 
+// A random hex id of n digits, for the space/tab ids a terminal is adopted under.
+const randHex = (n) => Array.from({ length: n }, () => Math.floor(Math.random() * 16).toString(16)).join("");
+
 const clean = (s) => (s ?? "").replace(/^[^\p{L}\p{N}]+/u, "").trim();
 
 // ---- Claude background sessions (what `claude agents` lists) ----------------
@@ -149,6 +152,12 @@ export default class Agents extends View {
     cx.timer.every(30000, (cx) => cx.notify());
     this.sessions = [];
     this.order = [];
+    // Detached claude terminals (started by +ai/start-claude-bg-session in doom) being
+    // attached into an "Agents" space; see attach() and settle().
+    this.creating = new Map();
+    this.renameSpace = null;
+    this.pendingFocus = null;
+    cx.timer.every(400, () => this.settle());
     // cmd-] / cmd-[ (keys.json: "terminal-acario-agents.next" / ".prev").
     cx.spawn(async (c) => {
       for (;;) {
@@ -411,7 +420,68 @@ export default class Agents extends View {
       .child(this.status(t, k, false));
   }
 
+  // A detached claude terminal (labelled acario.agent, not yet in any space): put it in a
+  // tab of its machine's "Agents" space, creating the space when there is none. herdr
+  // adopts a terminal labelled herdr.space/herdr.tab; an id it doesn't know becomes a new
+  // space or tab. Labels use the machine's own ids, without the `machine/` prefix.
+  async attach(a) {
+    if (a.pane) return run("pane.focus", { pane: a.pane });
+    if (this.pendingFocus?.address === a.address) return;
+    const machine = a.machine ?? null;
+    const prefix = machine ? `${machine}/` : "";
+    const known = spaces().find((s) => (s.machine ?? null) === machine && s.name === "Agents");
+    let sp;
+    if (known) sp = known.id.slice(prefix.length);
+    else {
+      sp = this.creating.get(machine)?.sp;
+      if (!sp) {
+        sp = "sp" + randHex(32);
+        this.creating.set(machine, { sp });
+        this.renameSpace = { id: prefix + sp, machine, at: Date.now() };
+      }
+    }
+    const tb = "tb" + randHex(32);
+    this.pendingFocus = { address: a.address, title: a.name, at: Date.now() };
+    try {
+      const r = await hc(["label", a.address, `herdr.space=${sp}`, `herdr.tab=${tb}`]);
+      if (r.code !== 0) throw new Error((r.stderr || r.stdout || `exit ${r.code}`).trim().split("\n")[0]);
+    } catch (e) {
+      this.pendingFocus = null;
+      this.creating.delete(machine);
+      if (!known) this.renameSpace = null;
+      notify({ title: "Open agent failed", body: `${a.name}: ${e.message ?? e}`, level: "error", icon: "icons/acario-error.svg" });
+    }
+  }
+
+  // Once herdr has made the space and tab: name the space "Agents", name the tab, go to it.
+  // Polled by a timer (and gives up after 20 s) because it waits on herdr's own state.
+  settle() {
+    const now = Date.now();
+    const r = this.renameSpace;
+    if (r) {
+      const sp = spaces().find((s) => s.id === r.id);
+      if (sp) {
+        this.renameSpace = null;
+        this.creating.delete(r.machine);
+        run("space.rename", { id: sp.id, name: "Agents" });
+      } else if (now - r.at > 20000) {
+        this.renameSpace = null;
+        this.creating.delete(r.machine);
+      }
+    }
+    const f = this.pendingFocus;
+    if (f) {
+      const p = panes().find((x) => x.terminal === f.address);
+      if (p) {
+        this.pendingFocus = null;
+        if (f.title) run("tab.rename", { id: p.tab, name: f.title });
+        run("pane.focus", { pane: p.pane });
+      } else if (now - f.at > 20000) this.pendingFocus = null;
+    }
+  }
+
   open(a) {
+    if (a.detached) return this.attach(a);
     if (a.group) return this.openView(a.machine);
     if (a.session) return this.openSession(a);
     run("pane.focus", { pane: a.pane });
@@ -560,6 +630,7 @@ export default class Agents extends View {
     const collapsed = narrow();
     const sort = sortOf();
     const live = panes();
+    const all = terminals();
     // A session already open in a terminal is that terminal's row: the terminal
     // title is the session name. Match on machine + name.
     const shownBy = new Map(live.filter((p) => p.terminal && p.program?.key === "claude" && norm(p.title) !== "claude agents").map((p) => [`${machineOf(p.terminal)}|${norm(p.title)}`, p]));
@@ -621,16 +692,50 @@ export default class Agents extends View {
         seq: 0,
       };
     });
-    const virt = (a) => a.session || a.group;
-    const plain = agents().filter((a) => !taken.has(a.pane));
-    let list = [...plain, ...parents];
+    // Claude terminals started detached (label acario.agent). Before they are adopted they have
+    // no pane and no space: the row's click / cmd-] / cmd-[ attaches them (attach()). After, they
+    // are ordinary terminals in an Agents tab; the row stays, keyed by the same address.
+    const agentsList = agents();
+    const byAddress = new Map(agentsList.map((a) => [a.address, a]));
+    const detached = all
+      .filter((t) => t.state === "live" && t.labels?.["acario.agent"])
+      .map((t) => {
+        const machine = machineOf(t.address);
+        const p = live.find((x) => x.terminal === t.address);
+        const known = byAddress.get(t.address);
+        const raw = known?.status ?? t.status ?? "idle";
+        const space = spaces().find((s) => (s.machine ?? null) === machine && s.name === "Agents");
+        return {
+          detached: true,
+          name: t.labels["acario.title"] || t.name || t.address,
+          summary: "",
+          machine,
+          address: t.address,
+          pane: p?.pane ?? null,
+          terminal: t.address,
+          focused: Boolean(p?.focused),
+          pinned: false,
+          status: raw === "error" ? "blocked" : raw === "done" || raw === "unknown" || !raw ? "idle" : raw,
+          app: "claude-code",
+          program: CLAUDE,
+          title: t.labels["acario.title"],
+          space: space?.id ?? `ag-${machine ?? ""}`,
+          space_name: "Agents",
+          tab: p?.tab ?? null,
+          at: t.status_ms || t.created_ms || undefined,
+          seq: 0,
+        };
+      });
+    const detachedAt = new Set(detached.map((d) => d.address));
+    const virt = (a) => a.session || a.group || a.detached;
+    const plain = agentsList.filter((a) => !taken.has(a.pane) && !detachedAt.has(a.address));
+    let list = [...plain, ...detached, ...parents];
     if (sort.id !== "priority") {
       const order = spaces().map((s) => s.id);
       const at = (a) => (order.includes(a.space) ? order.indexOf(a.space) : order.length + (a.machine ? 1 : 0));
       list = list.map((a, i) => [a, i]).sort((x, y) => at(x[0]) - at(y[0]) || x[1] - y[1]).map(([a]) => a);
     }
     this.listed = new Map(list.map((a) => [a.address, a.status]));
-    const all = terminals();
     this.migratePins(all);
     const shown = focused()?.agent;
     const now = Date.now();
@@ -644,9 +749,9 @@ export default class Agents extends View {
     const pinned = list.filter((a) => a.pinned);
     const rest = list.filter((a) => !a.pinned);
     list = [...pinned, ...rest];
-    this.rows = [...plain, ...sessions];
-    this.order = list.flatMap((a) => (a.group ? a.kids : [a])).filter((a) => a.pane || (a.session && a.status !== "idle"));
-    setAgentOrder(list.filter((a) => !virt(a)).map((a) => a.address));
+    this.rows = [...plain, ...detached, ...sessions];
+    this.order = list.flatMap((a) => (a.group ? a.kids : [a])).filter((a) => a.pane || a.detached || (a.session && a.status !== "idle"));
+    setAgentOrder(list.filter((a) => !virt(a) || (a.detached && a.pane)).map((a) => a.address));
 
     const withKids = (a, i) => {
       const subs = collapsed ? [] : a.group ? a.kids.map((k, n) => ({ t: k, last: n === a.kids.length - 1 })) : this.tree(all, a.address);
@@ -700,7 +805,7 @@ export default class Agents extends View {
       const pic = icon(a.program, 16, t.foreground);
       const more = a.group ? null : detail.get(a.address);
       // An agent on another machine (`vps/t7`) says which.
-      const machine = a.session || a.group ? a.machine : a.address.includes("/") ? a.address.split("/")[0] : null;
+      const machine = a.session || a.group || a.detached ? a.machine : a.address.includes("/") ? a.address.split("/")[0] : null;
       if (collapsed) {
         return h_flex()
           .id(`ag-${a.address}`)
@@ -761,7 +866,7 @@ export default class Agents extends View {
             this.folded.has(a.address) ? this.folded.delete(a.address) : this.folded.add(a.address);
             cx.notify();
           })).child(pic)))
-        .child(a.session
+        .child(a.session || a.detached
           ? v_flex().flex_1().min_w(0).gap(1)
               .child(div().min_w(0).truncate().text_color(idle ? t.muted : t.foreground).child(a.name))
               .when(Boolean(a.summary), el => el.child(div().min_w(0).truncate().text_size(11.5).text_color(t.dim).child(a.summary)))
