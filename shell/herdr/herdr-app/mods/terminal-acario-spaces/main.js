@@ -350,8 +350,10 @@ export default class Spaces extends View {
   gitTail(g, tree, name, t) {
     const raw = g.branch ?? "detached";
     const same = (a) => a.toLowerCase() === name.toLowerCase();
-    const branch = same(raw) || raw === "master" || raw === "main" ? "" : raw;
-    const repo = tree || same(g.name) ? "" : g.name;
+    // The Agents space holds sessions from any repo: the first one's repo and branch say nothing.
+    const mixed = name === "Agents";
+    const branch = mixed || same(raw) || raw === "master" || raw === "main" ? "" : raw;
+    const repo = mixed || tree || same(g.name) ? "" : g.name;
     const where = [repo, branch].filter(Boolean).join(" \u00b7 ");
     return h_flex()
       .flex_1()
