@@ -141,8 +141,8 @@ function icon(p, size, color) {
 export default class Agents extends View {
   init(_props, cx) {
     // The menu and the rename dialog are popups of this same mod: no polling for them.
-    if (props()?.renameSession) return this.initRename(cx);
-    if (props()?.sortMenu || props()?.sessionMenu) return;
+    if (props()?.renameSession || props()?.renameAgent) return this.initRename(cx);
+    if (props()?.sortMenu || props()?.sessionMenu || props()?.agentMenu) return;
     this.folded = new Set();
     // Each agent's last state and when it changed (ms), kept across restarts.
     this.changed = JSON.parse(localStorage.getItem("changed") ?? "{}");
@@ -341,7 +341,7 @@ export default class Agents extends View {
   }
 
   initRename(cx) {
-    const s = props().renameSession;
+    const s = props().renameSession ?? props().renameAgent;
     this.text = s.name;
     this.input = InputState.new({ value: this.text });
     this.input.set_selected_range({ start: 0, end: this.text.length });
@@ -353,10 +353,48 @@ export default class Agents extends View {
   }
 
   saveRename() {
-    const s = props().renameSession;
+    const agent = props().renameAgent;
+    const s = props().renameSession ?? agent;
     const name = (this.text ?? "").trim();
     closeOverlay(props().overlay);
-    if (name && name !== s.name) this.runAction(s, "Rename", () => this.renameJob(s, name));
+    if (!name || name === s.name) return;
+    this.runAction(s, "Rename", () => (agent ? this.renameAgentTo(agent, name) : this.renameJob(s, name)));
+  }
+
+  // Rename a terminal-backed agent: a detached one carries its name as the acario.title label,
+  // and the tab it sits in takes the name too (that is what an ordinary agent's row shows).
+  async renameAgentTo(s, name) {
+    if (s.detached) {
+      const r = await hc(["label", s.address, `acario.title=${name}`]);
+      if (r.code !== 0) return r;
+    }
+    if (s.tab) run("tab.rename", { id: s.tab, name });
+    return { code: 0 };
+  }
+
+  // Right-click on an agent row: pin, rename, close. Close ends its terminal (the claude
+  // process; the conversation is kept, `claude --resume` finds it) and its pane goes with it.
+  agentMenu(t) {
+    const s = props().agentMenu;
+    const close = () => closeOverlay(props().overlay);
+    const item = (id, text, onClick, color = t.foreground) =>
+      h_flex().id(id).h(31).px(8).rounded(7).items_center().text_color(color).hover((el) => el.bg(t.hover)).on_click(onClick).child(text);
+    const head = div().px(8).pt(4).pb(6).text_size(11).text_color(t.dim).truncate().child(s.name);
+    if (this.confirming) {
+      return v_flex().w_full().p(5).bg(t.popover).text_size(12.8)
+        .child(head)
+        .child(div().px(8).pb(8).text_size(11.5).text_color(t.muted).child("Close this agent? Its terminal ends; the conversation is kept."))
+        .child(item("am-yes", "Close", () => { close(); run("terminal.kill", { terminal: s.address }); }, t.blocked))
+        .child(item("am-no", "Cancel", close));
+    }
+    return v_flex().w_full().p(5).bg(t.popover).text_size(12.8)
+      .child(head)
+      .child(item("am-pin", s.pinned ? "Unpin" : "Pin to the top", () => { close(); run("terminal.pin", { terminal: s.address, pinned: !s.pinned }); }))
+      .child(item("am-rename", "Rename…", () => {
+        close();
+        openOverlay({ mod: "terminal-acario-agents", kind: "dialog", width: 380, height: 190, props: { renameAgent: s } });
+      }))
+      .child(item("am-close", "Close…", (_e, cx) => { this.confirming = true; cx.notify(); }, t.blocked));
   }
 
   renameDialog(t) {
@@ -367,7 +405,7 @@ export default class Agents extends View {
     return v_flex().id("rename-session").track_focus(this.handle)
       .on_key_down((e, cx) => { if (e.key === "escape") { closeOverlay(props().overlay); cx.stop_propagation(); } })
       .w_full().min_h(0).p(18).bg(t.popover).text_color(t.foreground)
-      .child(h_flex().items_center().child(div().flex_1().text_size(15).font_semibold().child("Rename session")).child(div().text_size(11).text_color(t.dim).child("Esc")))
+      .child(h_flex().items_center().child(div().flex_1().text_size(15).font_semibold().child(props().renameAgent ? "Rename agent" : "Rename session")).child(div().text_size(11).text_color(t.dim).child("Esc")))
       .child(div().pt(16).pb(7).text_size(11.5).text_color(t.dim).child("Name"))
       .child(Input.new(this.input).h(36).px(10).rounded(9).border_1().border_color(t.accent).bg(t.background).text_size(12.8).text_color(t.foreground))
       .child(h_flex().pt(20).gap(8).justify_end()
@@ -631,7 +669,8 @@ export default class Agents extends View {
     const t = { ...theme(), muted: "#4d5060" };
     if (props()?.sortMenu) return this.sortMenu(t);
     if (props()?.sessionMenu) return this.sessionMenu(t);
-    if (props()?.renameSession) return this.renameDialog(t);
+    if (props()?.agentMenu) return this.agentMenu(t);
+    if (props()?.renameSession || props()?.renameAgent) return this.renameDialog(t);
     const collapsed = narrow();
     const sort = sortOf();
     const live = panes();
@@ -728,7 +767,7 @@ export default class Agents extends View {
           pane: p?.pane ?? null,
           terminal: t.address,
           focused: Boolean(p?.focused),
-          pinned: false,
+          pinned: Boolean(t.labels?.["herdr.pinned"]),
           status: raw === "error" ? "blocked" : raw === "done" || raw === "unknown" || !raw ? "idle" : raw,
           app: "claude-code",
           program: CLAUDE,
@@ -868,6 +907,13 @@ export default class Agents extends View {
         .when(a.focused, (el) => el.bg(t.selected))
         .cursor_pointer()
         .hover((s) => s.bg(t.hover))
+        .on_mouse_down("right", () => {
+          if (a.group || a.session) return;
+          openOverlay({
+            mod: "terminal-acario-agents", kind: "popup", width: 210, height: 160,
+            props: { agentMenu: { address: a.address, tab: a.tab, name: a.detached ? a.name : label(a), pinned: Boolean(a.pinned), detached: Boolean(a.detached) } },
+          });
+        })
         .on_hover((on, cx) => {
           if (on) this.hovered = a.address;
           else if (this.hovered === a.address) this.hovered = null;
@@ -894,8 +940,8 @@ export default class Agents extends View {
             ? div().text_size(10.5).child(machine)
             : svg("mods/workspace-chrome/monitor.svg").size(11).flex_none()))
         .when(subs.length > 0, el => el.child(fold(a, subs)))
-        .when(this.hovered === a.address && !virt(a), el => el.child(pin))
-        .when((this.hovered !== a.address || virt(a)) && Boolean(when), el => el.child(div().flex_none().text_size(11).text_color(t.dim).child(duration(now - when))))
+        .when(this.hovered === a.address && !(a.session || a.group), el => el.child(pin))
+        .when((this.hovered !== a.address || a.session || a.group) && Boolean(when), el => el.child(div().flex_none().text_size(11).text_color(t.dim).child(duration(now - when))))
         .child(this.status(t, a, byPriority && !isPinned));
     };
 
