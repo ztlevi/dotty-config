@@ -47,6 +47,7 @@
     "cmd-right": "send:\u0005",
     "cmd-backspace": "send:\u0015",
     "cmd-/": "send:\u001b/",
+    "cmd-p": "send:\u001bp",
     "cmd-shift-f": "terminal.search",
     "cmd-shift-e": "terminal-acario-bar.copymode"
   }
