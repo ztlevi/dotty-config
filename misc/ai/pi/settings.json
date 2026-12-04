@@ -2,5 +2,14 @@
   "defaultProvider": "pi-amazon-claude-provider",
   "defaultModel": "global.anthropic.claude-sonnet-5-5",
   "defaultThinkingLevel": "high",
-  "defaultTools": ["+grep", "+find", "+ls", "+codemode"]
+  "quietStartup": "header",
+  "hideThinkingBlock": true,
+  "collapseChangelog": true,
+  "defaultTools": [
+    "+grep",
+    "+find",
+    "+ls",
+    "+codemode"
+  ],
+  "theme": "acario-light"
 }

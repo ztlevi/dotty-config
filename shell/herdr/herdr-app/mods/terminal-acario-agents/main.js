@@ -931,7 +931,9 @@ export default class Agents extends View {
       // Without a space header above (priority, pinned) the row names its space.
       const full = byPriority || isPinned;
       // In the "Agents" space the space name says nothing: lead with the agent's own title.
-      const inAgents = a.space_name === "Agents" && !a.group;
+      // Other agents (pi, codex, agy...) read the same way: just their title, no space name.
+      const notClaude = !a.group && a.program?.key !== "claude";
+      const inAgents = (a.space_name === "Agents" || notClaude) && !a.group;
       const name = a.group ? "claude agents" : inAgents ? (more ?? label(a)) : full ? a.space_name || label(a) : more ?? (/^\d+$/.test(label(a)) ? a.program?.name || label(a) : label(a));
       return h_flex()
         .id(`ag-${a.address}`)
@@ -957,7 +959,7 @@ export default class Agents extends View {
           cx.notify();
         })
         .on_click(() => this.open(a))
-        .when(Boolean(pic), el => el.child(div().id(`agent-fold-${a.address}`)
+        .when(Boolean(pic) && !notClaude, el => el.child(div().id(`agent-fold-${a.address}`)
           .when(subs.length > 0, el => el.on_click((_e, cx) => {
             cx.stop_propagation();
             this.folded.has(a.address) ? this.folded.delete(a.address) : this.folded.add(a.address);

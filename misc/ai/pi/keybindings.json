@@ -8,5 +8,9 @@
   "tui.select.up": ["up", "ctrl+p"],
   "tui.select.down": ["down", "ctrl+n"],
 
-  "app.model.cycleForward": "alt+p"
+  "app.model.cycleForward": "alt+p",
+
+  "app.session.togglePath": "alt+d",
+  "app.session.toggleNamedFilter": "alt+n",
+  "app.models.toggleProvider": "alt+g"
 }
