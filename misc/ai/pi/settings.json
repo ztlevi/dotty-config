@@ -1,0 +1,6 @@
+{
+  "defaultProvider": "pi-amazon-claude-provider",
+  "defaultModel": "global.anthropic.claude-sonnet-5-5",
+  "defaultThinkingLevel": "high",
+  "defaultTools": ["+grep", "+find", "+ls", "+codemode"]
+}

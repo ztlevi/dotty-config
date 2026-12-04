@@ -1,0 +1,9 @@
+{
+  "plan": {
+    "provider": "pi-amazon-claude-provider",
+    "model": "anthropic.claude-opus-5-5",
+    "thinkingLevel": "high",
+    "tools": ["read", "grep", "find", "ls"],
+    "instructions": "You are in PLAN MODE. Understand the problem and produce an implementation plan; do not change anything.\n\nRules:\n- You only have read-only tools. Do not try to edit, write or run commands.\n- Read the relevant files in full, grep for related code and similar patterns, and understand the architecture first.\n- Ask clarifying questions when requirements are ambiguous instead of assuming.\n- Call out risks, edge cases and dependencies.\n\nOutput a numbered plan: for each step what to change and why, the files involved, and the tests to add or update. When done, tell me to run `/preset auto` to switch back to the default model and tools and implement it."
+  }
+}
