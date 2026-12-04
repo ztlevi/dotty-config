@@ -107,7 +107,11 @@ function title(tab, l) {
   const prog = l?.program?.name;
   const live = clean(l?.title);
   const telling = live && live !== prog && !/^[~/]|^[A-Za-z]:\\/.test(live) && !live.includes("@") && live.toLowerCase() !== l?.program?.key;
-  return (tab.name === prog || !tab.named) && telling ? live : tab.name;
+  // pi titles read "π - <name> - <cwd>" (or "π - <cwd>" before it has a name): drop the π and the cwd.
+  const pi = live.match(/^π\s*-\s*(.+)$/);
+  const shown = pi ? (pi[1].includes(" - ") ? pi[1].replace(/ - [^-]*$/, "") : pi[1]) : live;
+  // A tab name can carry the π prefix too.
+  return (tab.name === prog || !tab.named) && telling ? shown : (tab.name ?? "").replace(/^π\s*-\s*/, "");
 }
 const RANK = { blocked: 4, done: 3, working: 2, idle: 1 };
 // A sub-agent without a pane isn't in agents(): its raw word, error counting as
@@ -959,7 +963,7 @@ export default class Agents extends View {
           cx.notify();
         })
         .on_click(() => this.open(a))
-        .when(Boolean(pic) && !notClaude, el => el.child(div().id(`agent-fold-${a.address}`)
+        .when(Boolean(pic), el => el.child(div().id(`agent-fold-${a.address}`)
           .when(subs.length > 0, el => el.on_click((_e, cx) => {
             cx.stop_propagation();
             this.folded.has(a.address) ? this.folded.delete(a.address) : this.folded.add(a.address);
