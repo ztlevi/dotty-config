@@ -10,3 +10,6 @@ _load_all rc.zsh
 [[ -f ${ZSH_CONFIG_HOME}/extra.zshrc ]] && _load ${ZSH_CONFIG_HOME}/extra.zshrc
 
 _load shell/zsh/zinit-post-hook.zsh
+
+# Added by AIM CLI
+export PATH="$HOME/.aim/mcp-servers:$PATH"

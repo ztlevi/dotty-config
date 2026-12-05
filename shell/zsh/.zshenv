@@ -72,3 +72,6 @@ if [ -e $HOME/.nix-profile/etc/profile.d/nix.sh ]; then . $HOME/.nix-profile/etc
 # initialize enabled topics
 _load_all env.zsh
 [[ -f ${ZSH_CONFIG_HOME}/extra.zshenv ]] && _load ${ZSH_CONFIG_HOME}/extra.zshenv
+
+# Added by AIM CLI
+export PATH="$HOME/.aim/mcp-servers:$PATH"

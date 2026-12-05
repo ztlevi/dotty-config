@@ -9,6 +9,7 @@
   "tui.select.down": ["down", "ctrl+n"],
 
   "app.model.cycleForward": "alt+p",
+  "app.editor.external": "ctrl+space",
 
   "app.session.togglePath": "alt+d",
   "app.session.toggleNamedFilter": "alt+n",
