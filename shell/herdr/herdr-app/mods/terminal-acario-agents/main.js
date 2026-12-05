@@ -58,6 +58,7 @@ function machineColor(name) {
 const darker = (hex, k = 0.82) => "#" + [1, 3, 5].map((i) => Math.round(parseInt(hex.slice(i, i + 2), 16) * k).toString(16).padStart(2, "0")).join("");
 const machineOf = (address) => (address?.includes("/") ? address.split("/")[0] : null);
 const norm = (s) => clean(s).toLowerCase();
+const PI = { key: "pi", name: "Pi", icon: null, tint: false, tile: null, color: null, shell: false, agent: true };
 const CLAUDE = { key: "claude", name: "Claude Code", icon: "icons/claude.svg", tint: false, tile: null, color: null, shell: false, agent: true };
 
 // First [...] in `text`: a login shell may print banners around the JSON.
@@ -755,7 +756,7 @@ export default class Agents extends View {
     const agentsList = agents();
     const byAddress = new Map(agentsList.map((a) => [a.address, a]));
     const detached = all
-      .filter((t) => t.state === "live" && t.labels?.["acario.agent"] === "claude")
+      .filter((t) => t.state === "live" && ["claude", "pi"].includes(t.labels?.["acario.agent"]))
       .map((t) => {
         const machine = machineOf(t.address);
         const p = live.find((x) => x.terminal === t.address);
@@ -773,8 +774,8 @@ export default class Agents extends View {
           focused: Boolean(p?.focused),
           pinned: Boolean(t.labels?.["herdr.pinned"]),
           status: raw === "error" ? "blocked" : raw === "done" || raw === "unknown" || !raw ? "idle" : raw,
-          app: "claude-code",
-          program: CLAUDE,
+          app: t.labels["acario.agent"] === "pi" ? "pi" : "claude-code",
+          program: p?.program ?? (t.labels["acario.agent"] === "pi" ? PI : CLAUDE),
           title: t.labels["acario.title"],
           space: space?.id ?? `ag-${machine ?? ""}`,
           space_name: "Agents",
@@ -791,7 +792,7 @@ export default class Agents extends View {
     // It stays listed while claude is running in it again (a `claude --resume` typed into the
     // shell): its pane is a claude program, whatever its status says.
     const ended = new Set(all.filter((t) => t.labels?.["acario.agent"] === "ended").map((t) => t.address));
-    const claudeNow = new Set(live.filter((p) => p.terminal && p.program?.key === "claude").map((p) => p.terminal));
+    const claudeNow = new Set(live.filter((p) => p.terminal && (p.program?.key === "claude" || p.program?.key === "pi")).map((p) => p.terminal));
     const plain = agentsList.filter((a) => !taken.has(a.pane) && !detachedAt.has(a.address) && !(ended.has(a.address) && !claudeNow.has(a.address) && a.status !== "working" && a.status !== "blocked"));
     // A claude started by hand (`claude`, `claude --resume ...`) reports no status until its first
     // turn, so herdr does not list it yet. Its terminal is already recognised as claude, though:
