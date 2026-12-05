@@ -360,6 +360,13 @@ export default function presetExtension(pi: ExtensionAPI) {
 		},
 	});
 
+	pi.registerShortcut(Key.shift("tab"), {
+		description: "Cycle presets",
+		handler: async (ctx) => {
+			await cyclePreset(ctx);
+		},
+	});
+
 	// Register /preset command
 	pi.registerCommand("preset", {
 		description: "Switch preset configuration",

@@ -8,6 +8,8 @@
   "tui.select.up": ["up", "ctrl+p"],
   "tui.select.down": ["down", "ctrl+n"],
 
+  "app.thinking.cycle": "ctrl+t",
+  "app.thinking.toggle": "alt+t",
   "app.model.cycleForward": "alt+p",
   "app.editor.external": "ctrl+space",
 
