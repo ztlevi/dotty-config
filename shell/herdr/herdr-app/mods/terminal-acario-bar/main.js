@@ -156,7 +156,7 @@ export default class TerminalsBar extends View {
   }
 
   // cmd-shift-j / cmd-shift-k (keys.json: "terminal-acario-bar.nextspace" / ".prevspace"): the next
-  // or previous space, wrapping round, but never the Agents spaces (reach those from the Agents panel).
+  // or previous space, wrapping round, including the Agents spaces.
   stepSpace(dir) {
     const all = spaces();
     const n = all.length;
@@ -165,7 +165,7 @@ export default class TerminalsBar extends View {
     const from = here < 0 ? (dir > 0 ? -1 : 0) : here;
     for (let i = 1; i <= n; i++) {
       const s = all[(((from + dir * i) % n) + n) % n];
-      if (s.name === "Agents" || s.active) continue;
+      if (s.active) continue;
       return run("space.select", { id: s.id });
     }
   }
