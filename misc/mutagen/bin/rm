@@ -1,0 +1,116 @@
+#!/usr/bin/env bash
+# rm wrapper that is aware of mutagen sync sessions.
+#
+# Mutagen refuses to propagate a delete when the target directory contains
+# content it doesn't track (ignored dirs, .git, ...), leaving the subtree stuck
+# on the other side. So when a path under the local (alpha) root of an active
+# mutagen session is removed, remove it on the remote (beta) side too.
+#
+# Flow: run the real rm first with the caller's exact arguments (so -i prompts,
+# -r/-f semantics and error messages are untouched), then, only for paths that
+# really are gone, rm -rf the same relative path on the remote side over ssh.
+#
+# The wrapper is a plain passthrough to the real rm when:
+#   - `mutagen` isn't installed or has no active ssh session (e.g. on the
+#     remote host itself, which has no way to reach the local machine);
+#   - no path argument lies under a session's local root;
+#   - it was not called straight from an interactive shell prompt. Build tools
+#     and scripts run `rm -rf build` on ignored dirs that mutagen does not sync,
+#     and those must not wipe the remote copy.
+#
+# MUTAGEN_RM=0  always passthrough.
+# MUTAGEN_RM=1  skip the interactive-shell check (e.g. `xargs rm`, scripts).
+
+# Locate the real rm: first `rm` in PATH that isn't this script's directory.
+self_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+real_rm=
+IFS=: read -r -a path_dirs <<<"$PATH"
+for d in "${path_dirs[@]}"; do
+  [[ -n $d && -x $d/rm ]] || continue
+  [[ $(cd "$d" 2>/dev/null && pwd -P) == "$self_dir" ]] && continue
+  real_rm=$d/rm
+  break
+done
+real_rm=${real_rm:-/bin/rm}
+
+passthrough() { exec "$real_rm" "$@"; }
+
+mode=${MUTAGEN_RM:-auto}
+[[ $mode == 0 ]] && passthrough "$@"
+command -v mutagen >/dev/null 2>&1 || passthrough "$@"
+
+if [[ $mode != 1 ]]; then
+  # Parent must be an interactive shell: `zsh`, `-zsh`, `/bin/zsh -l`, not `sh -c ...` / `zsh script`.
+  parent=$(ps -o args= -p "$PPID" 2>/dev/null)
+  shell_re='^[[:space:]]*-?([^[:space:]]*/)?(zsh|bash|sh|fish)([[:space:]]+-[[:alnum:]-]+)*[[:space:]]*$'
+  [[ $parent =~ $shell_re ]] || passthrough "$@"
+fi
+
+# Path operands (everything that isn't an option).
+paths=()
+opts_done=0
+for a in "$@"; do
+  if ((opts_done)) || [[ $a != -* || $a == - ]]; then
+    paths+=("$a")
+  elif [[ $a == -- ]]; then
+    opts_done=1
+  fi
+done
+((${#paths[@]})) || passthrough "$@"
+
+# Active sessions: local alpha -> ssh beta, not paused, both ends connected.
+sessions=$(mutagen sync list --template '{{range .}}{{if and (not .Paused) .Alpha.Connected .Beta.Connected}}{{if and (eq (printf "%v" .Alpha.Protocol) "Local") (eq (printf "%v" .Beta.Protocol) "SSH")}}{{.Name}}|{{.Alpha.Path}}|{{.Beta.User}}|{{.Beta.Host}}|{{.Beta.Path}}{{"\n"}}{{end}}{{end}}{{end}}' 2>/dev/null)
+[[ -n $sessions ]] || passthrough "$@"
+
+# Absolute, parent-resolved path of an operand (final component not followed,
+# so symlinks are removed, not their targets). Fails for ., .. and bad parents.
+resolve() {
+  local p=$1 dir base
+  [[ $p == /* ]] || p=$PWD/$p
+  while [[ $p == */ && $p != / ]]; do p=${p%/}; done
+  dir=$(dirname "$p")
+  base=$(basename "$p")
+  [[ $base == . || $base == .. || $base == / ]] && return 1
+  dir=$(cd "$dir" 2>/dev/null && pwd -P) || return 1
+  [[ $dir == / ]] && dir=
+  printf '%s/%s\n' "$dir" "$base"
+}
+
+# Resolve before deleting; only paths that exist now can be "gone" afterwards.
+targets=()
+for p in "${paths[@]}"; do
+  t=$(resolve "$p") || continue
+  [[ -e $t || -L $t ]] && targets+=("$t")
+done
+((${#targets[@]})) || passthrough "$@"
+
+"$real_rm" "$@"
+rc=$?
+
+while IFS='|' read -r name alpha_path beta_user beta_host beta_path; do
+  [[ -n $name ]] || continue
+  alpha=$(cd "$alpha_path" 2>/dev/null && pwd -P) || continue
+  beta_path=${beta_path%/}
+  dest=${beta_user:+$beta_user@}$beta_host
+
+  remote_paths=()
+  for t in "${targets[@]}"; do
+    [[ $t == "$alpha"/* ]] || continue
+    [[ -e $t || -L $t ]] && continue # still there: rm refused or user said no
+    remote_paths+=("$beta_path/${t#"$alpha"/}")
+  done
+  ((${#remote_paths[@]})) || continue
+
+  quoted=()
+  for r in "${remote_paths[@]}"; do quoted+=("$(printf '%q' "$r")"); done
+
+  if ssh -o BatchMode=yes -o ConnectTimeout=10 -o LogLevel=ERROR "$dest" "command rm -rf -- ${quoted[*]}" </dev/null; then
+    for r in "${remote_paths[@]}"; do echo "rm: also removed $dest:$r (mutagen session '$name')" >&2; done
+  else
+    echo "rm: removed locally but FAILED to remove on $dest (mutagen session '$name'):" >&2
+    printf 'rm:   %s\n' "${remote_paths[@]}" >&2
+    rc=1
+  fi
+done <<<"$sessions"
+
+exit "$rc"
