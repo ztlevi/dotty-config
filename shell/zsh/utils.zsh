@@ -70,14 +70,6 @@ center_text() {
   printf "${left_border}${spacing}${text}${spacing}${right_border}\n"
 }
 
-update_topics() {
-  declare -a topics
-  topics=( "$DOTTY_DATA_HOME"/*.topic(N) )
-  for topic in ${${${topics[@]#$DOTTY_DATA_HOME/}%.topic}/.//}; do
-    ${DOTTY_HOME}/deploy -l ${topic}
-  done
-}
-
 sshf() {
   # Forward ssh port
   if [ "$#" -ne 2 ]; then
@@ -158,55 +150,41 @@ fman() {
   man -k . | $ff_cmd -q "$1" --prompt='man> ' | awk -F'\(' '{print $1}' | xargs -r man
 }
 
-update_git_repo() {
-  dir=$1
-  diff_str=$(
-    cd $dir
-    git diff
-  )
-  for repo in $@; do
-    (cd ${repo} && git-safe-pull)
-  done
-}
-
+# Update dotty. Topic-specific work lives in each topic's `_init` as a `sync()` hook (run via
+# `deploy -s`, enabled topics only), e.g. editor/emacs pulls doom config, shell/zsh clears caches.
 update_dotty() {
   rm -f ${DOTTY_UPDATE_LOG} && touch ${DOTTY_UPDATE_LOG}
 
-  rush -j 3 -k '{}' <<EOF
-  cd $DOTTY_CONFIG_HOME && git checkout main && git-safe-pull
-  cd $DOTTY_HOME && git-safe-pull
-  [[ -d ${DOTTY_ASSETS_HOME} ]] && cd ${DOTTY_ASSETS_HOME} && git-safe-pull
-EOF
+  echo-info "Pulling dotty repos"
+  (cd $DOTTY_CONFIG_HOME && git checkout -q main && git-safe-pull) &
+  (cd $DOTTY_HOME && git-safe-pull) &
+  [[ -d $DOTTY_ASSETS_HOME ]] && (cd $DOTTY_ASSETS_HOME && git-safe-pull) &
+  wait
 
-  update_topics &>/dev/null &  # Run this in the background
+  # Relink all enabled topics in the background; keep output so failures are visible
+  local relink_log=$(mktemp -t dotty-relink.XXXXXX)
+  $DOTTY_HOME/deploy -l -a &>$relink_log &
+  # Run each enabled topic's sync() hook
+  $DOTTY_HOME/deploy -s -a
+  wait
 
-  if [[ -d ${XDG_CONFIG_HOME}/doom ]]; then
-    local last_doom_rev=$(git -C ${XDG_CONFIG_HOME}/doom rev-parse HEAD)
-    update_git_repo ${XDG_CONFIG_HOME}/doom
+  # `--clean` removes everything not loaded in *this* shell, so it can't run inside deploy
+  topic-enabled-p shell/zsh && zinit delete --clean -y
 
-    local cur_doom_rev=$(git -C ${XDG_CONFIG_HOME}/doom rev-parse HEAD)
-    if [[ $cur_doom_rev != $last_doom_rev ]]; then
-      echo-ok "Doom Sync Summary"
-      doom sync
-    fi
-  fi &  # Run in background
-
-  # echo-info "Update TPM packages"
-  # local tpm=$TMUX_PLUGIN_MANAGER_PATH/tpm
-  # if [[ -d $tpm ]]; then
-  #   $tpm/bin/update_plugins all &
-  # fi
-
-  wait  # Ensure all background processes finish
-
-  _cache_clear
-  zinit delete --clean -y
-  rm -rf ~/.zinit/snippets/*--dotty*
+  if rg -q 'FAIL' $relink_log; then
+    echo-fail "Relinking topics had failures:"
+    rg 'FAIL' $relink_log
+  else
+    echo-ok "Relinked all enabled topics"
+  fi
+  command rm -f $relink_log
 
   $DOTTY_HOME/legacy_sync_script.zsh
 
-  echo-info "Dotty update log"
-  cat ${DOTTY_UPDATE_LOG}
+  if [[ -s ${DOTTY_UPDATE_LOG} ]]; then
+    echo-info "Dotty update log"
+    cat ${DOTTY_UPDATE_LOG}
+  fi
   rm -f ${DOTTY_UPDATE_LOG}
 }
 alias uu='update_dotty'
