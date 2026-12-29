@@ -3,8 +3,8 @@
   "env": {
     "CLAUDE_CODE_USE_BEDROCK": "1",
     "AWS_REGION": "us-west-2",
-    "ANTHROPIC_DEFAULT_OPUS_MODEL": "claude-opus-5-5[1m]",
-    "ANTHROPIC_DEFAULT_SONNET_MODEL": "claude-sonnet-5-5[1m]"
+    "ANTHROPIC_DEFAULT_OPUS_MODEL": "claude-opus-5-6[1m]",
+    "ANTHROPIC_DEFAULT_SONNET_MODEL": "claude-sonnet-5-6[1m]"
   },
   "includeCoAuthoredBy": false,
   "permissions": {
@@ -120,7 +120,11 @@
     "claude-opus-5-5": "global.anthropic.claude-opus-5-5",
     "claude-sonnet-5-5[1m]": "global.anthropic.claude-sonnet-5-5[1m]",
     "claude-sonnet-5-5": "global.anthropic.claude-sonnet-5-5",
-    "claude-haiku-5-5": "global.anthropic.claude-haiku-5-5"
+    "claude-haiku-5-5": "global.anthropic.claude-haiku-5-5",
+    "claude-opus-5-6[1m]": "global.anthropic.claude-opus-5-6[1m]",
+    "claude-opus-5-6": "global.anthropic.claude-opus-5-6",
+    "claude-sonnet-5-6[1m]": "global.anthropic.claude-sonnet-5-6[1m]",
+    "claude-sonnet-5-6": "global.anthropic.claude-sonnet-5-6"
   },
   "enableAllProjectMcpServers": true,
   "worktree": {
